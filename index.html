@@ -1,0 +1,744 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ECG 自適應濾波器演示</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700&display=swap">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.css">
+<style>
+/* VOICE  教學用的臨床儀器：冷靜、精確，數字與波形說話
+   IDEA   心電圖記錄紙與床邊監視器：粉紅方格紙上跑著即時波形，夜間模式就是黑底監視器
+   PICTURE 三軌即時 ECG 條帶（參考雜訊、含雜訊主輸入、濾波輸出），旁邊是調整面板與即時 SNR
+   COLOUR 白底 + 記錄紙粉紅格線；墨黑輸出波形，紅色代表雜訊，藍色代表乾淨訊號，琥珀色代表雜訊估計
+   TYPE   Archivo（數字、標題西文）+ Noto Sans TC（中文內文）
+   LAYOUT 標題與即時指標橫跨上方；下方大條帶圖 + 右側控制欄；手機上依序為標題、條帶、控制 */
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0b100f);--ink:light-dark(#1d1716,#e4eeea);--mute:light-dark(#6e605d,#8ea39c);
+--paper:light-dark(#fff4f1,#08130f);--g1:light-dark(#f8d9d3,#0f2620);--g2:light-dark(#eeaaa0,#1b4438);
+--line:light-dark(#eadbd7,#1f2c29);--panel:light-dark(#fbf8f7,#101917);
+--red:light-dark(#cf1f3a,#ff6b7f);--out:light-dark(#141010,#71f0b4);--clean:light-dark(#1769a8,#7cc4ff);
+--est:light-dark(#d97100,#ffb44d);--ref:light-dark(#5c6b80,#a3b4c8);
+--c1:light-dark(#cf1f3a,#ff6b7f);--c2:light-dark(#1769a8,#7cc4ff);--c3:light-dark(#d97100,#ffb44d);--c4:light-dark(#7a4cc2,#c3a3ff);--c5:light-dark(#178a4f,#6fdc9c);--c6:light-dark(#6e605d,#b9c6c1)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Noto Sans TC","PingFang TC","Microsoft JhengHei",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Archivo,"Noto Sans TC",sans-serif;letter-spacing:-.01em;line-height:1.15;margin:0}
+h1{font-size:clamp(30px,4.2vw,46px);font-weight:800;text-wrap:balance}
+h2{font-size:clamp(24px,2.8vw,32px);font-weight:700;margin-bottom:12px;text-wrap:balance}
+h3{font-size:19px;font-weight:700;margin:22px 0 8px}
+p{margin:0 0 12px;max-width:70ch}
+.band{padding:clamp(24px,3.5vw,52px) max(4vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.paper{background-color:var(--paper);background-image:linear-gradient(var(--g1) 1px,transparent 1px),linear-gradient(90deg,var(--g1) 1px,transparent 1px);background-size:12px 12px}
+.top{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px 32px;align-items:end;margin-bottom:18px}
+.lede{font-size:17px;margin:10px 0 0;max-width:62ch}
+.kpis{display:grid;grid-template-columns:repeat(4,auto);gap:4px 22px;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 16px}
+.kpi b{display:block;font:800 clamp(22px,2.6vw,30px)/1.1 Archivo,sans-serif;white-space:nowrap;font-variant-numeric:tabular-nums}
+.kpi span{font-size:13px;color:var(--mute);white-space:nowrap}
+.kpi.good b{color:var(--clean)}
+.main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:18px;align-items:start}
+.strip{background:var(--paper);border:1px solid var(--g2);border-radius:10px;overflow:hidden}
+.fig{position:relative;min-height:240px}
+.fig>canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#strip{height:clamp(390px,56vh,540px)}
+.cap{font-size:13px;color:var(--mute);padding:8px 12px;display:flex;flex-wrap:wrap;gap:6px 16px;border-top:1px solid var(--g2);background:var(--bg)}
+.lg{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.lg i{display:inline-block;width:18px;height:3px;border-radius:2px}
+.lg i.dash{background:repeating-linear-gradient(90deg,currentColor 0 5px,transparent 5px 8px)!important;height:2px}
+.ctl{background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:14px}
+.ctl h3{margin:4px 0 8px;font-size:15px}
+.ctl h3:first-child{margin-top:0}
+.row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 10px;margin:6px 0}
+.row label{font-size:14px}
+.row output{font:600 14px Archivo,sans-serif;font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--mute)}
+.row input[type=range]{grid-column:1/-1}
+input[type=range]{width:100%;height:28px;accent-color:var(--red);margin:0}
+.chk{display:flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}
+.chk input{width:18px;height:18px;accent-color:var(--red);margin:0}
+.seg{display:grid;grid-template-columns:repeat(3,1fr);border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.seg button{border:0;border-right:1px solid var(--line);background:transparent;color:var(--ink);font:700 15px Archivo,sans-serif;min-height:40px;cursor:pointer}
+.seg button:last-child{border-right:0}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.btns{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 6px}
+button.b{border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 14px "Noto Sans TC",sans-serif;min-height:40px;padding:0 12px;border-radius:8px;cursor:pointer}
+button.b:hover{border-color:var(--mute)}
+button.b.pri{background:var(--red);border-color:var(--red);color:#fff;font-weight:700}
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--clean);outline-offset:2px}
+select{font:15px "Noto Sans TC",sans-serif;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:6px;min-height:32px}
+.presets{display:flex;flex-wrap:wrap;gap:6px;margin-top:12px}
+.presets button{border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:999px;padding:6px 12px;font-size:14px;min-height:36px;cursor:pointer}
+.presets button:hover{border-color:var(--red);color:var(--red)}
+.hint{font-size:13px;color:var(--mute);margin:6px 0 0}
+.warn{display:none;margin-top:10px;padding:8px 12px;border-radius:8px;background:color-mix(in srgb,var(--red) 14%,var(--bg));color:var(--ink);font-size:14px}
+.warn.on{display:block}
+.noise{border-top:1px solid var(--line);padding-top:6px;margin-top:6px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}
+.card{border:1px solid var(--line);border-radius:10px;background:var(--bg);overflow:hidden}
+.card .hd{padding:12px 14px 4px}
+.card .hd h3{margin:0 0 2px;font-size:17px}
+.card .hd p{font-size:14px;color:var(--mute);margin:0}
+.card .fig{height:260px;min-height:0}
+.card .cap{border-top:1px solid var(--line)}
+.sec2{background:var(--panel);border-block:1px solid var(--line)}
+.diag{overflow-x:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.diag svg{display:block;min-width:700px;width:100%;height:auto}
+.diag text{font-family:"Noto Sans TC",sans-serif;fill:var(--ink)}
+.dg-box{fill:var(--panel);stroke:var(--ink);stroke-width:1.4}
+.dg-w{stroke:var(--ink);stroke-width:1.6;fill:none}
+.math{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:18px;margin-top:18px}
+.mstep{border:1px solid var(--line);border-radius:10px;background:var(--bg);padding:14px 16px;font-size:15px}
+.mstep .ln{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:8px;padding:5px 0;border-bottom:1px dashed var(--line)}
+.mstep .ln:last-child{border-bottom:0}
+.mstep .k{color:var(--mute)}
+.mstep .v{font-family:Archivo,sans-serif;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.mstep .v em{font-style:normal;color:var(--red);font-weight:700}
+.theory{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 40px}
+.theory section{padding:4px 0}
+.katex-display{overflow-x:auto;overflow-y:hidden;padding:4px 0}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:700;background:var(--panel)}
+.scroll{overflow-x:auto}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px;font-size:14px;line-height:1.5;margin:0}
+.codehd{display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px;gap:12px}
+.codehd h3{margin:0}
+.toc{display:flex;gap:6px 18px;flex-wrap:wrap;font-size:15px;margin-top:14px}
+.toc a{color:var(--ink);text-decoration:none;border-bottom:2px solid var(--g2);white-space:nowrap}
+.toc a:hover{border-color:var(--red)}
+ol,ul{padding-left:1.3em;margin:0 0 12px}
+li{margin:4px 0;max-width:68ch}
+.foot{font-size:13px;color:var(--mute)}
+#probe{position:absolute;width:0;height:0;overflow:hidden}
+@media(max-width:1100px){.main{grid-template-columns:minmax(0,1fr)}.ctl{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}.ctl .full{grid-column:1/-1}}
+@media(max-width:860px){.top{grid-template-columns:minmax(0,1fr)}.grid2,.math,.theory{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.ctl{grid-template-columns:minmax(0,1fr)}.kpis{grid-template-columns:repeat(2,auto)}#strip{height:420px}table{font-size:13px}th,td{padding:6px 5px}.mstep .ln{grid-template-columns:minmax(0,1fr)}}
+@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
+</style>
+</head>
+<body>
+<span id="probe"></span>
+
+<header class="band paper">
+<div class="wrap">
+  <div class="top">
+    <div>
+      <h1>ECG 自適應濾波器：從雜訊中逐樣本還原心電圖</h1>
+      <p class="lede">主電極收到「心電訊號＋雜訊」，參考電極只收到雜訊。自適應濾波器每來一個樣本就更新一次權重，讓輸出逼近雜訊，相減後留下乾淨的 ECG。下面的波形全部在瀏覽器裡即時計算。</p>
+    </div>
+    <div class="kpis" aria-live="polite">
+      <div class="kpi"><b id="kSin">–</b><span>輸入 SNR (dB)</span></div>
+      <div class="kpi good"><b id="kSout">–</b><span>輸出 SNR (dB)</span></div>
+      <div class="kpi"><b id="kGain">–</b><span>改善量 (dB)</span></div>
+      <div class="kpi"><b id="kT">0.0 s</b><span id="kN">n = 0</span></div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="strip">
+      <div class="fig" id="strip"><canvas id="cvStrip" aria-label="三軌即時心電圖波形"></canvas></div>
+      <div class="cap">
+        <span class="lg"><i style="background:var(--ref)"></i>參考雜訊 x(n)</span>
+        <span class="lg"><i style="background:var(--red)"></i>主輸入 d(n)</span>
+        <span class="lg"><i style="background:var(--est)"></i>雜訊估計 y(n)</span>
+        <span class="lg"><i style="background:var(--out)"></i>輸出 e(n)</span>
+        <span class="lg" style="color:var(--clean)"><i class="dash"></i>乾淨 ECG s(n)（僅模擬可得）</span>
+        <span>格線：小格 0.04 s × 0.1 mV，取樣率 360 Hz</span>
+      </div>
+    </div>
+
+    <aside class="ctl" aria-label="控制面板">
+      <div class="full">
+        <h3>播放</h3>
+        <div class="btns">
+          <button class="b pri" id="bPlay">暫停</button>
+          <button class="b" id="bStep">單步 +1 樣本</button>
+          <button class="b" id="bResetW">權重歸零</button>
+          <button class="b" id="bRestart">全部重來</button>
+        </div>
+        <div class="row"><label for="iSpeed">播放速度</label><output id="oSpeed"></output><input type="range" id="iSpeed" min="0" max="5" step="1"></div>
+        <div class="warn" id="warn"></div>
+      </div>
+
+      <div>
+        <h3>演算法</h3>
+        <div class="seg" role="group" aria-label="演算法">
+          <button data-a="lms" aria-pressed="false">LMS</button>
+          <button data-a="nlms" aria-pressed="false">NLMS</button>
+          <button data-a="rls" aria-pressed="false">RLS</button>
+        </div>
+        <div class="row"><label for="iM">濾波器階數 M（權重數）</label><output id="oM"></output><input type="range" id="iM" min="2" max="64" step="1"></div>
+        <div class="row"><label for="iMuL">LMS 步長 μ</label><output id="oMuL"></output><input type="range" id="iMuL" min="0" max="100" step="1"></div>
+        <div class="row"><label for="iMuN">NLMS 正規化步長 μ̃</label><output id="oMuN"></output><input type="range" id="iMuN" min="0" max="100" step="1"></div>
+        <div class="row"><label for="iLam">RLS 遺忘因子 λ</label><output id="oLam"></output><input type="range" id="iLam" min="0" max="100" step="1"></div>
+        <p class="hint" id="bound"></p>
+      </div>
+
+      <div>
+        <h3>雜訊與訊號</h3>
+        <div class="noise">
+          <label class="chk"><input type="checkbox" id="cPl">電源干擾
+            <select id="iPlF" aria-label="電源頻率"><option value="60">60 Hz</option><option value="50">50 Hz</option></select></label>
+          <div class="row"><label for="iPlA">振幅</label><output id="oPlA"></output><input type="range" id="iPlA" min="0" max="1" step="0.01"></div>
+        </div>
+        <div class="noise">
+          <label class="chk"><input type="checkbox" id="cBw">基線漂移（呼吸 0.07–0.25 Hz）</label>
+          <div class="row"><label for="iBwA">振幅</label><output id="oBwA"></output><input type="range" id="iBwA" min="0" max="1.5" step="0.01"></div>
+        </div>
+        <div class="noise">
+          <label class="chk"><input type="checkbox" id="cEmg">肌電雜訊 EMG（寬頻）</label>
+          <div class="row"><label for="iEmgA">標準差</label><output id="oEmgA"></output><input type="range" id="iEmgA" min="0" max="0.5" step="0.01"></div>
+        </div>
+        <div class="noise">
+          <label class="chk"><input type="checkbox" id="cMa">運動偽影（隨機突發）</label>
+          <div class="row"><label for="iMaA">振幅</label><output id="oMaA"></output><input type="range" id="iMaA" min="0" max="1.5" step="0.01"></div>
+        </div>
+        <div class="noise">
+          <div class="row"><label for="iRn">參考端獨立雜訊（與主輸入無關）</label><output id="oRn"></output><input type="range" id="iRn" min="0" max="0.3" step="0.005"></div>
+          <div class="row"><label for="iLeak">ECG 洩漏到參考端</label><output id="oLeak"></output><input type="range" id="iLeak" min="0" max="0.5" step="0.01"></div>
+          <div class="row"><label for="iHr">心率</label><output id="oHr"></output><input type="range" id="iHr" min="40" max="160" step="1"></div>
+        </div>
+      </div>
+
+      <div class="full">
+        <div class="btns" style="margin-top:8px">
+          <label class="chk"><input type="checkbox" id="cShowS">疊上乾淨 ECG</label>
+          <label class="chk" style="margin-left:12px"><input type="checkbox" id="cShowY">疊上雜訊估計 y(n)</label>
+        </div>
+        <h3 style="margin-top:12px">情境預設</h3>
+        <div class="presets" id="presets">
+          <button data-p="pl">只有 60 Hz 干擾</button>
+          <button data-p="bw">基線漂移</button>
+          <button data-p="emg">肌電雜訊</button>
+          <button data-p="ma">運動偽影</button>
+          <button data-p="all">全部雜訊</button>
+          <button data-p="leak">ECG 洩漏到參考端</button>
+          <button data-p="slow">μ 太小：收斂很慢</button>
+          <button data-p="div">μ 太大：發散</button>
+        </div>
+      </div>
+    </aside>
+  </div>
+  <nav class="toc" aria-label="章節">
+    <a href="#flow">訊號流程圖</a><a href="#step">單步運算</a><a href="#learn">權重與學習曲線</a><a href="#freq">頻域觀察</a><a href="#compare">三種演算法比較</a><a href="#theory">原理與推導</a><a href="#practice">實務要點</a><a href="#code">程式碼</a>
+  </nav>
+</div>
+</header>
+
+<section class="band" id="flow">
+<div class="wrap">
+  <h2>訊號流程：誤差 e(n) 就是輸出</h2>
+  <p>雜訊源同時進入兩個電極：經過未知路徑 H(z) 疊到主電極上成為 v(n)，也直接被參考電極收到成為 x(n)。濾波器 W(z) 的任務是學出 H(z)，讓 y(n) ≈ v(n)。圖上的數值是目前這一個樣本的即時值。</p>
+  <div class="diag">
+  <svg viewBox="0 0 960 330" role="img" aria-label="自適應雜訊消除方塊圖">
+    <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+    <g style="color:var(--ink)">
+    <rect class="dg-box" x="16" y="40" width="160" height="56" rx="8"/>
+    <text x="96" y="64" text-anchor="middle" font-size="16" font-weight="700">心臟</text>
+    <text x="96" y="85" text-anchor="middle" font-size="14">ECG 訊號 s(n)</text>
+    <rect class="dg-box" x="16" y="230" width="160" height="56" rx="8"/>
+    <text x="96" y="254" text-anchor="middle" font-size="16" font-weight="700">雜訊源</text>
+    <text x="96" y="275" text-anchor="middle" font-size="13">電源 / 呼吸 / 肌電 / 運動</text>
+    <path class="dg-w" d="M176 68H422" marker-end="url(#ar)"/>
+    <circle cx="440" cy="68" r="17" class="dg-box"/><text x="440" y="74" text-anchor="middle" font-size="20">+</text>
+    <text x="440" y="32" text-anchor="middle" font-size="14">主電極</text>
+    <path class="dg-w" d="M176 258H236V153H372"/>
+    <path class="dg-w" d="M236 258H518" marker-end="url(#ar)"/>
+    <rect class="dg-box" x="374" y="130" width="132" height="46" rx="8" stroke-dasharray="5 4"/>
+    <text x="440" y="159" text-anchor="middle" font-size="15">未知路徑 H(z)</text>
+    <path class="dg-w" d="M440 130V87" marker-end="url(#ar)"/>
+    <text x="452" y="114" font-size="14">v(n)</text>
+    <text x="250" y="300" font-size="14">參考電極</text>
+    <text x="300" y="248" font-size="14" id="tX">x(n)</text>
+    <rect class="dg-box" x="520" y="230" width="170" height="56" rx="8"/>
+    <text x="605" y="254" text-anchor="middle" font-size="16" font-weight="700">自適應濾波器</text>
+    <text x="605" y="275" text-anchor="middle" font-size="14" id="tM">W(z)，M = 16</text>
+    <path d="M540 300L696 216" stroke="var(--red)" stroke-width="2" fill="none" marker-end="url(#ar)" style="color:var(--red)"/>
+    <path class="dg-w" d="M457 68H758" marker-end="url(#ar)"/>
+    <text x="490" y="56" font-size="14" id="tD">d(n)</text>
+    <path class="dg-w" d="M690 258H776V87" marker-end="url(#ar)"/>
+    <text x="786" y="200" font-size="14" id="tY">y(n)</text>
+    <text x="760" y="104" font-size="20" font-weight="700">−</text>
+    <circle cx="776" cy="68" r="17" class="dg-box"/><text x="776" y="74" text-anchor="middle" font-size="20">Σ</text>
+    <path class="dg-w" d="M793 68H944" marker-end="url(#ar)"/>
+    <text x="806" y="56" font-size="14" id="tE">e(n)</text>
+    <path d="M880 68V206H704" stroke="var(--red)" stroke-width="2" fill="none" stroke-dasharray="6 4"/>
+    <text x="716" y="226" font-size="14" fill="var(--red)" id="tA" style="fill:var(--red)">更新：NLMS</text>
+    <text x="896" y="100" font-size="14">輸出</text>
+    <text x="896" y="118" font-size="14">≈ s(n)</text>
+    </g>
+  </svg>
+  </div>
+  <p class="hint">虛線紅箭頭：誤差 e(n) 回授給演算法，用來調整 W(z) 的權重。這是「用輸出功率最小化來消雜訊」的關鍵。</p>
+</div>
+</section>
+
+<section class="band sec2" id="step">
+<div class="wrap">
+  <h2>單步運算：一個樣本裡發生了什麼</h2>
+  <p>按「單步 +1 樣本」會暫停並只處理一個樣本，下方列出這一步實際代入的數字。播放中則每隔一小段時間更新一次。向量只列前 6 個元素。</p>
+  <div class="btns"><button class="b pri" id="bStep2">單步 +1 樣本</button><button class="b" id="bStep10">前進 10 樣本</button><button class="b" id="bPlay2">播放 / 暫停</button></div>
+  <div class="math">
+    <div class="mstep" id="mA"></div>
+    <div class="mstep" id="mB"></div>
+  </div>
+</div>
+</section>
+
+<section class="band" id="learn">
+<div class="wrap">
+  <h2>權重如何走向答案</h2>
+  <p>在模擬裡我們知道真正的雜訊路徑 H(z) 係數，所以能直接看權重是否收斂到它。寬頻雜訊（肌電）可以把 H(z) 完整辨識出來；只有單一頻率（60 Hz）時，濾波器只需在那個頻率上匹配 H(z)，權重不一定等於真值，但一樣能消掉雜訊。</p>
+  <div class="grid2">
+    <div class="card">
+      <div class="hd"><h3>目前權重 w(n) 與真實路徑 h</h3><p>橫軸：權重索引 k；縱軸：係數值</p></div>
+      <div class="fig"><canvas id="cvW"></canvas></div>
+      <div class="cap"><span class="lg"><i style="background:var(--red)"></i>濾波器權重 w<sub>k</sub></span><span class="lg"><i style="background:var(--mute)"></i>空心圓：真實 h<sub>k</sub></span></div>
+    </div>
+    <div class="card">
+      <div class="hd"><h3>權重軌跡（前 6 個）</h3><p>虛線是各權重對應的真實值；最近 20 秒</p></div>
+      <div class="fig"><canvas id="cvWT"></canvas></div>
+      <div class="cap" id="wtLeg"></div>
+    </div>
+    <div class="card">
+      <div class="hd"><h3>學習曲線</h3><p>殘餘雜訊功率 (e − s)² 與原始雜訊功率 v²，每 0.1 秒平均，單位 dB</p></div>
+      <div class="fig"><canvas id="cvLC"></canvas></div>
+      <div class="cap"><span class="lg"><i style="background:var(--red)"></i>原始雜訊 v²</span><span class="lg"><i style="background:var(--out)"></i>濾波後殘餘 (e−s)²</span><span id="lcNote"></span></div>
+    </div>
+    <div class="card">
+      <div class="hd"><h3>即時估計</h3><p>由參考訊號功率推算的理論量（LMS）</p></div>
+      <div class="mstep" id="theo" style="border:0;border-radius:0"></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="band sec2" id="freq">
+<div class="wrap">
+  <h2>頻域觀察：濾波器學到了什麼形狀</h2>
+  <p>左圖把目前的權重當成 FIR 濾波器算頻率響應，與真實 H(z) 比較；右圖是最近 1024 個樣本（約 2.8 秒）的功率譜。60 Hz 干擾在右圖是一根尖峰，濾波後應該消失，而 ECG 本身的頻譜（0.5–40 Hz）保持不變。</p>
+  <div class="grid2">
+    <div class="card">
+      <div class="hd"><h3>頻率響應 |W(f)| 與 |H(f)|</h3><p>橫軸 0–180 Hz（奈奎斯特頻率）；縱軸 dB</p></div>
+      <div class="fig"><canvas id="cvFR"></canvas></div>
+      <div class="cap"><span class="lg"><i style="background:var(--out)"></i>|W(f)| 濾波器</span><span class="lg" style="color:var(--mute)"><i class="dash"></i>|H(f)| 真實路徑</span><span>直線標示電源頻率與其 3 次諧波</span></div>
+    </div>
+    <div class="card">
+      <div class="hd"><h3>功率譜密度</h3><p>Hann 窗、1024 點 FFT；縱軸 dB</p></div>
+      <div class="fig"><canvas id="cvPSD"></canvas></div>
+      <div class="cap"><span class="lg"><i style="background:var(--red)"></i>主輸入 d(n)</span><span class="lg"><i style="background:var(--out)"></i>輸出 e(n)</span><span class="lg" style="color:var(--clean)"><i class="dash"></i>乾淨 s(n)</span></div>
+    </div>
+  </div>
+</div>
+</section>
+
+<section class="band" id="compare">
+<div class="wrap">
+  <h2>LMS、NLMS、RLS 同一份資料比一比</h2>
+  <p>用目前的雜訊設定與三個步長參數，對同一段 20 秒訊號（固定亂數種子）分別跑三種演算法，畫出殘餘雜訊功率（每 0.25 秒平均）。通常 RLS 最快收斂，NLMS 對輸入大小不敏感，LMS 最便宜但最慢、而且 μ 要依輸入功率小心挑。</p>
+  <div class="btns"><button class="b pri" id="bCmp">重新比較</button></div>
+  <div class="card">
+    <div class="fig" style="height:300px"><canvas id="cvCmp"></canvas></div>
+    <div class="cap"><span class="lg"><i style="background:var(--c3)"></i>LMS</span><span class="lg"><i style="background:var(--c2)"></i>NLMS</span><span class="lg"><i style="background:var(--c1)"></i>RLS</span><span class="lg"><i style="background:var(--mute)"></i>原始雜訊 v²</span><span id="cmpNote"></span></div>
+  </div>
+  <div class="scroll" style="margin-top:14px"><table id="cmpT"></table></div>
+</div>
+</section>
+
+<section class="band sec2" id="theory">
+<div class="wrap">
+  <h2>原理與推導</h2>
+  <div class="theory">
+  <section>
+    <h3>1. 為什麼不用固定濾波器</h3>
+    <p>ECG 的有用頻帶約 0.05–150 Hz，而雜訊正好落在裡面：基線漂移在 0.5 Hz 以下、電源干擾在 50/60 Hz、肌電雜訊從 20 Hz 一路延伸到數百 Hz。固定的高通或陷波濾波器會一起削掉 ST 段、QRS 等臨床特徵；電源頻率還會飄移 ±0.5 Hz。自適應濾波器靠「參考訊號」知道雜訊長什麼樣子，只扣掉與參考相關的部分，並隨時間追蹤變化。</p>
+    <h3>2. 自適應雜訊消除（ANC）的核心</h3>
+    <p>主輸入與參考輸入：</p>
+    $$d(n)=s(n)+v(n),\qquad x(n)\ \text{與}\ v(n)\ \text{相關、與}\ s(n)\ \text{無關}$$
+    <p>濾波器輸出 \(y(n)=\mathbf w^{T}\mathbf x(n)\)，系統輸出就是誤差：</p>
+    $$e(n)=d(n)-y(n)=s(n)+\big[v(n)-y(n)\big]$$
+    <p>因為 \(s\) 與 \(v, y\) 不相關，平方取期望值時交叉項消失：</p>
+    $$E[e^2]=E[s^2]+E\big[(v-y)^2\big]$$
+    <p>\(E[s^2]\) 不受權重影響，所以<b>最小化輸出功率 \(E[e^2]\) 等於最小化殘餘雜訊</b>，ECG 本身不會被動到。這也解釋了為什麼參考端一旦混進 ECG（洩漏），濾波器就會開始抵消 ECG。</p>
+    <h3>3. 維納最佳解</h3>
+    <p>令 \(\mathbf x(n)=[x(n),x(n-1),\dots,x(n-M+1)]^T\)，自相關矩陣 \(\mathbf R=E[\mathbf x\mathbf x^T]\)、互相關向量 \(\mathbf p=E[d\,\mathbf x]\)。均方誤差是權重的二次曲面：</p>
+    $$J(\mathbf w)=E[d^2]-2\mathbf w^T\mathbf p+\mathbf w^T\mathbf R\mathbf w$$
+    $$\nabla J=-2\mathbf p+2\mathbf R\mathbf w=0\ \Rightarrow\ \mathbf w_o=\mathbf R^{-1}\mathbf p$$
+    <p>實際上 \(\mathbf R,\mathbf p\) 未知且會變，所以改用迭代法逐步逼近 \(\mathbf w_o\)。</p>
+  </section>
+  <section>
+    <h3>4. LMS（最小均方）</h3>
+    <p>最陡下降法 \(\mathbf w(n+1)=\mathbf w(n)-\tfrac{\mu}{2}\nabla J\)，把期望值換成瞬時估計 \(\hat\nabla J=-2e(n)\mathbf x(n)\)：</p>
+    $$\mathbf w(n+1)=\mathbf w(n)+\mu\,e(n)\,\mathbf x(n)$$
+    <p>每樣本只要 \(2M+1\) 次乘法。收斂條件與特性：</p>
+    $$0<\mu<\frac{2}{\lambda_{\max}}\approx\frac{2}{M\,P_x},\qquad \tau_k\approx\frac{1}{2\mu\lambda_k},\qquad \mathcal M\approx\frac{\mu\,M P_x}{2}$$
+    <p>\(P_x\) 是參考訊號功率，\(\lambda_k\) 是 \(\mathbf R\) 的特徵值。μ 大收斂快但失調量 \(\mathcal M\)（多出來的殘餘誤差）大；μ 小則相反。特徵值分散度 \(\lambda_{\max}/\lambda_{\min}\) 越大（例如基線漂移這種極低頻訊號），最慢的模態越慢。</p>
+    <p><b>ECG 本身就是更新時的干擾：</b>e(n) 裡含有 s(n)，每個 QRS 波都會把權重往錯誤方向推一下。μ 越大，這種「梯度雜訊」造成的殘餘越多，所以 ECG 應用的 μ 通常取得比理論上限小很多。</p>
+    <h3>5. NLMS（正規化 LMS）</h3>
+    $$\mathbf w(n+1)=\mathbf w(n)+\frac{\tilde\mu}{\varepsilon+\|\mathbf x(n)\|^2}\,e(n)\,\mathbf x(n),\qquad 0<\tilde\mu<2$$
+    <p>步長自動除以輸入能量，運動偽影這類大小劇烈變化的雜訊也不會讓它發散；\(\varepsilon\) 防止除以零。是 ECG 裝置最常用的選擇。</p>
+    <h3>6. RLS（遞迴最小平方）</h3>
+    <p>最小化指數加權的誤差平方和 \(\sum_{i\le n}\lambda^{n-i}e^2(i)\)，遞迴維護 \(\mathbf P(n)\approx\mathbf R^{-1}\)：</p>
+    $$\mathbf k(n)=\frac{\mathbf P(n-1)\mathbf x(n)}{\lambda+\mathbf x^T(n)\mathbf P(n-1)\mathbf x(n)}$$
+    $$e(n)=d(n)-\mathbf w^T(n-1)\mathbf x(n)$$
+    $$\mathbf w(n)=\mathbf w(n-1)+\mathbf k(n)\,e(n)$$
+    $$\mathbf P(n)=\lambda^{-1}\big[\mathbf P(n-1)-\mathbf k(n)\mathbf x^T(n)\mathbf P(n-1)\big]$$
+    <p>初值 \(\mathbf P(0)=\delta^{-1}\mathbf I\)（本頁 \(\delta=0.01\)）。等效記憶長度約 \(1/(1-\lambda)\) 個樣本；對 ECG 來說記憶太短（例如 λ = 0.995，只有 0.55 秒）時，濾波器會在每段短窗內把 ECG 當成雜訊去擬合，甚至發散，λ 宜取 0.999 以上。收斂速度幾乎不受特徵值分散度影響，代價是每樣本 \(O(M^2)\) 運算。</p>
+  </section>
+  </div>
+  <h3>演算法比較</h3>
+  <div class="scroll"><table>
+    <thead><tr><th>項目</th><th>LMS</th><th>NLMS</th><th>RLS</th></tr></thead>
+    <tbody>
+      <tr><td>每樣本乘法數</td><td>2M + 1</td><td>3M + 2</td><td>約 4M² + 4M</td></tr>
+      <tr><td>收斂速度</td><td>慢，受特徵值分散度影響</td><td>中等</td><td>快，約 2M 個樣本</td></tr>
+      <tr><td>步長選擇</td><td>依輸入功率，易發散</td><td>0 &lt; μ̃ &lt; 2，與輸入大小無關</td><td>λ 取 0.999–0.9999（記憶需涵蓋數個心跳）</td></tr>
+      <tr><td>追蹤非平穩雜訊</td><td>普通</td><td>良好</td><td>良好（λ 越小越快、越吵）</td></tr>
+      <tr><td>數值穩定性</td><td>非常穩</td><td>穩</td><td>激勵不足時 P 會爆增，需要保護</td></tr>
+      <tr><td>適合場合</td><td>低功耗 MCU、電源陷波</td><td>穿戴式 ECG 一般用途</td><td>需要快速收斂、算力足夠時</td></tr>
+    </tbody>
+  </table></div>
+</div>
+</section>
+
+<section class="band" id="practice">
+<div class="wrap">
+  <h2>實務要點：參考訊號從哪裡來</h2>
+  <div class="theory">
+  <section>
+    <ul>
+      <li><b>電源干擾：</b>直接用一組正弦／餘弦當參考（Widrow 的兩權重自適應陷波器）。兩個權重就能調整任意振幅與相位，陷波寬度約與 μ 和參考振幅平方成正比，可自動追蹤頻率飄移。</li>
+      <li><b>基線漂移：</b>參考可取自呼吸帶、阻抗式呼吸訊號，或在沒有參考時以常數 1 作為參考（相當於自適應高通）。極低頻讓 LMS 很慢，常用 NLMS 或 RLS。</li>
+      <li><b>運動偽影：</b>以加速度計或電極–皮膚阻抗作為參考，是穿戴式裝置最主要的應用；偽影大小變化劇烈，NLMS 比 LMS 安全。</li>
+      <li><b>肌電雜訊：</b>與 ECG 頻帶大幅重疊且缺乏好參考，是最難處理的一類；可用鄰近電極或另一導程作為參考，效果取決於相關性。</li>
+    </ul>
+  </section>
+  <section>
+    <ul>
+      <li><b>參考端不能含有 ECG：</b>若參考混進比例為 α 的 ECG，濾波器會學會連 ECG 一起扣掉，造成 QRS 振幅下降與波形失真。用上方「ECG 洩漏到參考端」可以親眼看到。</li>
+      <li><b>參考端的獨立雜訊</b>不會進到輸出，但會讓維納解偏小，殘餘雜訊變多。</li>
+      <li><b>沒有參考時：</b>可用自適應譜線增強器（ALE），以延遲過的 d(n) 當參考，分離週期性干擾與寬頻訊號；或用 R 波同步的平均模板作為參考。</li>
+      <li><b>階數 M：</b>要覆蓋雜訊路徑的長度。太短學不到 H(z)，太長收斂變慢、失調量變大（LMS 的 \(\mathcal M\) 與 M 成正比）。</li>
+      <li><b>RLS 保護：</b>本頁在 \(\operatorname{tr}\mathbf P\) 過大時重設 P，模擬實作中常見的防爆機制。</li>
+    </ul>
+  </section>
+  </div>
+</div>
+</section>
+
+<section class="band sec2" id="code">
+<div class="wrap">
+  <h2>程式碼：三種更新式</h2>
+  <p>以下是本頁實際使用的核心邏輯（JavaScript），可直接移植到 C 或 Python。</p>
+  <div class="codehd"><h3>adaptive-filter.js</h3><button class="b" id="bCopy">複製程式碼</button></div>
+<pre id="code1"><code>// x: 參考輸入延遲線, w: 權重, M: 階數
+function step(xn, d) {
+  x.copyWithin(1, 0); x[0] = xn;            // 推入新樣本
+  let y = 0;
+  for (let i = 0; i &lt; M; i++) y += w[i] * x[i];  // y(n) = wᵀx
+  const e = d - y;                          // e(n) = d(n) − y(n)，即輸出
+
+  if (algo === 'lms') {
+    for (let i = 0; i &lt; M; i++) w[i] += mu * e * x[i];
+  } else if (algo === 'nlms') {
+    let nx = 0; for (let i = 0; i &lt; M; i++) nx += x[i] * x[i];
+    const g = muN / (1e-3 + nx) * e;
+    for (let i = 0; i &lt; M; i++) w[i] += g * x[i];
+  } else { // RLS，P 初值 = I / 0.01
+    let den = lam;
+    for (let i = 0; i &lt; M; i++) {          // Px = P x
+      let s = 0; for (let j = 0; j &lt; M; j++) s += P[i*M+j] * x[j];
+      Px[i] = s; den += x[i] * s;
+    }
+    for (let i = 0; i &lt; M; i++) { k[i] = Px[i] / den; w[i] += k[i] * e; }
+    for (let i = 0; i &lt; M; i++)              // P = (P − k xᵀP) / λ
+      for (let j = 0; j &lt; M; j++) P[i*M+j] = (P[i*M+j] - k[i] * Px[j]) / lam;
+  }
+  return e;
+}</code></pre>
+  <p class="foot" style="margin-top:16px">模擬說明：ECG 由 P、Q、R、S、T 五個高斯波疊加而成，心率帶 4% 的逐拍變異；雜訊路徑 H(z) = 0.62 + 0.38z⁻¹ − 0.22z⁻² + 0.14z⁻³ − 0.08z⁻⁴ + 0.05z⁻⁵。所有訊號為合成示範資料，不是真實病患紀錄。</p>
+</div>
+</section>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/katex.min.js" defer></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/KaTeX/0.16.9/contrib/auto-render.min.js" defer></script>
+<script>
+{
+const fs=360, NB=1800, HP=[0.62,0.38,-0.22,0.14,-0.08,0.05];
+const $=id=>document.getElementById(id);
+const FONT='"Noto Sans TC",system-ui,sans-serif';
+const DEF={algo:'nlms',M:16,muL:0.005,muN:0.02,lam:0.9995,pl:1,plA:0.3,plF:60,bw:1,bwA:0.5,emg:0,emgA:0.12,ma:0,maA:0.6,rn:0.02,leak:0,hr:72,sp:2,showS:1,showY:1};
+const cfg=Object.assign({},DEF);
+try{const s=JSON.parse(localStorage.getItem('ecg-af-cfg')||'null');if(s&&typeof s==='object')for(const k in DEF)if(k in s&&typeof s[k]===typeof DEF[k])cfg[k]=s[k]}catch(e){}
+const save=()=>{try{localStorage.setItem('ecg-af-cfg',JSON.stringify(cfg))}catch(e){}};
+const SPEEDS=[0.1,0.25,0.5,1,2,4];
+
+/* ---------- random & signal model ---------- */
+function rng(seed){let s=seed%2147483647;if(s<=0)s+=2147483646;const u=()=>(s=s*16807%2147483647)/2147483647;let sp=null;
+  const g=()=>{if(sp!==null){const v=sp;sp=null;return v}let a,b,r;do{a=2*u()-1;b=2*u()-1;r=a*a+b*b}while(r>=1||r===0);const m=Math.sqrt(-2*Math.log(r)/r);sp=b*m;return a*m};return{u,g}}
+const WAVES=[[-0.2,0.14,0.025],[-0.035,-0.1,0.01],[0,1.1,0.011],[0.032,-0.26,0.012],[0.27,0.32,0.05]];
+function beat(t){let v=0;for(const w of WAVES){const z=(t-w[0])/w[2];v+=w[1]*Math.exp(-0.5*z*z)}return v}
+function makeGen(seed){
+  const R=rng(seed);let n=0,lastR=-0.6,nextR=0.25,gp=0,m1=0,m2=0,maOn=false,maK=0,maL=1;
+  const hist=new Float64Array(HP.length),ph=R.u()*6.283;const TP=2*Math.PI;
+  return {step(c){const t=n/fs;
+    if(t>=nextR){lastR=nextR;nextR+=60/c.hr*(1+0.04*R.g())}
+    const s=beat(t-lastR)+beat(t-nextR);
+    const pl=c.pl?c.plA*(1+0.1*Math.sin(TP*0.03*t))*(Math.sin(TP*c.plF*t+ph)+0.2*Math.sin(3*TP*c.plF*t+2*ph)):0;
+    const bw=c.bw?c.bwA*(0.7*Math.sin(TP*0.25*t)+0.5*Math.sin(TP*0.07*t+1.3)):0;
+    const g=R.g();const emg=c.emg?c.emgA*0.8*(g-gp)*(0.6+0.8*Math.sin(Math.PI*0.4*t)**2):0;gp=g;
+    if(!maOn&&R.u()<1/(fs*3)){maOn=true;maK=0;maL=Math.round(fs*(0.4+0.9*R.u()))}
+    m1=0.96*m1+0.04*R.g();m2=0.96*m2+0.04*m1;
+    let ma=0;if(maOn){const en=Math.sin(Math.PI*maK/maL)**2;ma=c.ma?c.maA*en*m2*9:0;if(++maK>=maL)maOn=false}
+    const rc=pl+bw+emg+ma;hist.copyWithin(1,0);hist[0]=rc;
+    let v=0;for(let k=0;k<HP.length;k++)v+=HP[k]*hist[k];
+    const r=rc+c.rn*R.g()+c.leak*s;n++;
+    return {t,s,r,v,d:s+v}}}
+}
+
+/* ---------- adaptive filter ---------- */
+class AF{
+  constructor(type,M){this.type=type;this.M=M;this.w=new Float64Array(M);this.x=new Float64Array(M);this.y=0;this.e=0;
+    if(type==='rls'){this.P=new Float64Array(M*M);this.Px=new Float64Array(M);this.k=new Float64Array(M);this.resetP()}}
+  resetP(){const M=this.M;this.P.fill(0);for(let i=0;i<M;i++)this.P[i*M+i]=100}
+  trP(){let t=0;for(let i=0;i<this.M;i++)t+=this.P[i*this.M+i];return t}
+  step(xn,d,c,det){const M=this.M,w=this.w,x=this.x;x.copyWithin(1,0);x[0]=xn;
+    let y=0;for(let i=0;i<M;i++)y+=w[i]*x[i];const e=d-y;this.y=y;this.e=e;
+    let info=null;if(det)info={x:Array.from(x.subarray(0,6)),w0:Array.from(w.subarray(0,6)),y,e,d};
+    if(this.type==='lms'){const g=c.muL*e;for(let i=0;i<M;i++)w[i]+=g*x[i];if(det)info.g=g}
+    else if(this.type==='nlms'){let nx=0;for(let i=0;i<M;i++)nx+=x[i]*x[i];const me=c.muN/(1e-3+nx),g=me*e;for(let i=0;i<M;i++)w[i]+=g*x[i];if(det){info.nx=nx;info.me=me;info.g=g}}
+    else{const P=this.P,Px=this.Px,k=this.k,lam=c.lam;let den=lam;
+      for(let i=0;i<M;i++){let s=0;const o=i*M;for(let j=0;j<M;j++)s+=P[o+j]*x[j];Px[i]=s;den+=x[i]*s}
+      for(let i=0;i<M;i++){k[i]=Px[i]/den;w[i]+=k[i]*e}
+      const il=1/lam;for(let i=0;i<M;i++){const o=i*M,ki=k[i];for(let j=0;j<M;j++)P[o+j]=(P[o+j]-ki*Px[j])*il}
+      if(det){info.den=den;info.k=Array.from(k.subarray(0,6))}}
+    if(det)info.w1=Array.from(w.subarray(0,6));
+    return info}
+}
+
+/* ---------- state ---------- */
+class Ring{constructor(n){this.a=new Float32Array(n);this.i=0;this.n=n}push(v){this.a[this.i]=v;this.i=(this.i+1)%this.n}
+  last(L,out){const n=this.n;for(let j=0;j<L;j++)out[j]=this.a[(this.i-L+j+n*2)%n];return out}}
+const B={r:new Ring(NB),d:new Ring(NB),y:new Ring(NB),e:new Ring(NB),s:new Ring(NB)};
+const WH=1200,WK=6;let wh=new Float32Array(WH*WK),whN=0,whI=0;
+let lc=[],gen,af,cnt=0,Ps=0,Pv=0,Pres=0,Pr=0,blk={a:0,v:0,n:0},last=null,divN=0,filtStart=0,playing=true;
+const mm=window.matchMedia('(prefers-reduced-motion: reduce)');
+function resetFilter(){af=new AF(cfg.algo,cfg.M);wh=new Float32Array(WH*WK);whN=0;whI=0;lc=[];blk={a:0,v:0,n:0};filtStart=cnt;Pres=Pv}
+function restart(){gen=makeGen(20261205);for(const k in B){B[k].a.fill(0);B[k].i=0}cnt=0;Ps=0.05;Pv=0.05;Pres=0.05;Pr=0.1;last=null;resetFilter();
+  for(let i=0;i<fs;i++)proc(false,true)} // 預熱 1 秒讓畫面有東西
+
+function proc(det,warm){const o=gen.step(cfg);const info=af.step(o.r,o.d,cfg,det);const e=af.e,y=af.y;
+  if(!isFinite(e)||Math.abs(e)>40||(af.type==='rls'&&cnt%90===0&&!(af.trP()<5e4*af.M))){
+    if(af.type==='rls'&&isFinite(e)&&Math.abs(e)<=40){af.resetP();showWarn('RLS 的 P 矩陣因激勵不足而爆增（wind-up），已重設 P = I/δ。')}
+    else{divN++;showWarn(`濾波器發散（第 ${divN} 次）：μ 超過穩定上限，權重已自動歸零。請調小步長，或改用 NLMS。`);resetFilter()}
+    B.r.push(o.r);B.d.push(o.d);B.y.push(0);B.e.push(o.d);B.s.push(o.s);cnt++;return}
+  B.r.push(o.r);B.d.push(o.d);B.y.push(y);B.e.push(e);B.s.push(o.s);
+  const a=1/720,res=(e-o.s)**2;Ps+=a*(o.s*o.s-Ps);Pv+=a*(o.v*o.v-Pv);Pres+=a*(res-Pres);Pr+=a*(o.r*o.r-Pr);
+  if(!warm){blk.a+=res;blk.v+=o.v*o.v;if(++blk.n>=36){lc.push([(cnt-filtStart)/fs,10*Math.log10(blk.a/36+1e-9),10*Math.log10(blk.v/36+1e-9)]);if(lc.length>900)lc.shift();blk={a:0,v:0,n:0}}
+    if(cnt%6===0){const K=Math.min(WK,af.M);for(let k=0;k<K;k++)wh[whI*WK+k]=af.w[k];whI=(whI+1)%WH;whN=Math.min(WH,whN+1)}}
+  if(det)last=Object.assign(info,{s:o.s,v:o.v,r:o.r,n:cnt});
+  cnt++}
+
+let warnT=0;function showWarn(t){const w=$('warn');w.textContent=t;w.classList.add('on');warnT=performance.now()+6000}
+
+/* ---------- colours ---------- */
+const col={};const CN=['bg','ink','mute','paper','g1','g2','line','red','out','clean','est','ref','c1','c2','c3','c4','c5','c6'];
+function readCol(){const p=$('probe');for(const n of CN){p.style.color=`var(--${n})`;col[n]=getComputedStyle(p).color}}
+readCol();
+const themeObs=new MutationObserver(()=>{readCol();drawAll()});themeObs.observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+window.matchMedia('(prefers-color-scheme: dark)').addEventListener('change',()=>{readCol();drawAll()});
+
+/* ---------- drawing helpers ---------- */
+function setup(cv){const r=cv.getBoundingClientRect(),dpr=Math.min(window.devicePixelRatio||1,2);const W=Math.max(1,Math.round(r.width)),H=Math.max(1,Math.round(r.height));
+  if(cv.width!==W*dpr||cv.height!==H*dpr){cv.width=W*dpr;cv.height=H*dpr}const c=cv.getContext('2d');c.setTransform(dpr,0,0,dpr,0,0);c.clearRect(0,0,W,H);return{c,W,H}}
+function nice(a,b,n){const span=b-a||1,raw=span/n,p=Math.pow(10,Math.floor(Math.log10(raw))),f=raw/p,st=(f<1.5?1:f<3?2:f<7?5:10)*p;const out=[];for(let v=Math.ceil(a/st)*st;v<=b+st*1e-6;v+=st)out.push(+v.toFixed(10));return out}
+const fmtN=v=>{const a=Math.abs(v);return (a>=100||a===0?v.toFixed(0):a>=10?v.toFixed(0):a>=1?v.toFixed(1):v.toFixed(2)).replace('-','−')};
+function chart(cv,o){const {c,W,H}=setup(cv);const L=52,R=14,T=12,Bm=30,pw=W-L-R,ph=H-T-Bm;
+  const X=v=>L+(v-o.x0)/(o.x1-o.x0)*pw,Y=v=>T+(1-(v-o.y0)/(o.y1-o.y0))*ph;
+  c.font='13px '+FONT;c.lineWidth=1;c.strokeStyle=col.line;c.fillStyle=col.mute;
+  c.textAlign='right';c.textBaseline='middle';
+  for(const v of nice(o.y0,o.y1,H<220?3:5)){const y=Math.round(Y(v))+.5;c.beginPath();c.moveTo(L,y);c.lineTo(L+pw,y);c.stroke();c.fillText(fmtN(v),L-6,y)}
+  c.textAlign='center';c.textBaseline='top';const xt=o.xt||nice(o.x0,o.x1,W<520?4:8);
+  for(const v of xt){const x=Math.round(X(v))+.5;c.beginPath();c.moveTo(x,T+ph);c.lineTo(x,T+ph+4);c.stroke();c.fillText(o.xf?o.xf(v):fmtN(v),x,T+ph+7)}
+  c.strokeStyle=col.mute;c.beginPath();c.moveTo(L,T+ph+.5);c.lineTo(L+pw,T+ph+.5);c.stroke();
+  if(o.xl){c.textAlign='right';c.textBaseline='bottom';c.fillText(o.xl,L+pw,T+ph-4)}
+  c.save();c.beginPath();c.rect(L,T,pw,ph);c.clip();
+  for(const m of (o.marks||[])){if(m<o.x0||m>o.x1)continue;c.strokeStyle=col.g2;c.setLineDash([3,3]);c.beginPath();c.moveTo(X(m),T);c.lineTo(X(m),T+ph);c.stroke()}
+  for(const s of (o.series||[])){c.strokeStyle=s.color;c.lineWidth=s.w||1.6;c.setLineDash(s.dash||[]);c.beginPath();const n=s.y.length;
+    for(let i=0;i<n;i++){const xv=s.x?s.x[i]:o.x0+(o.x1-o.x0)*i/Math.max(1,n-1);const px=X(xv),py=Y(s.y[i]);i?c.lineTo(px,py):c.moveTo(px,py)}c.stroke()}
+  c.restore();c.setLineDash([]);return{c,X,Y,L,T,pw,ph,W,H}}
+
+/* ---------- strip ---------- */
+const tmp={};for(const k in B)tmp[k]=new Float32Array(NB);
+function drawStrip(){const cv=$('cvStrip');const {c,W,H}=setup(cv);
+  const win=Math.max(2.5,Math.min(5,W/250)),L=Math.round(win*fs),pxs=W/win;
+  const lanes=[{k:'r',h:.26,lab:'參考輸入 x(n)：只有雜訊',c:col.ref},{k:'d',h:.37,lab:'主輸入 d(n) = s(n) + v(n)',c:col.red},{k:'e',h:.37,lab:'輸出 e(n) = d(n) − y(n)',c:col.out}];
+  const pmv=Math.min(pxs*0.4,H*0.37/2.4);
+  c.fillStyle=col.paper;c.fillRect(0,0,W,H);
+  const gx=pxs*0.04,gy=pmv*0.1;
+  for(let pass=0;pass<2;pass++){c.strokeStyle=pass?col.g2:col.g1;c.lineWidth=pass?1:.8;c.beginPath();
+    for(let i=0,x=0;x<=W;i++,x=i*gx){if(pass===(i%5===0?1:0)){c.moveTo(Math.round(x)+.5,0);c.lineTo(Math.round(x)+.5,H)}}
+    for(let i=0,y=0;y<=H;i++,y=i*gy){if(pass===(i%5===0?1:0)){c.moveTo(0,Math.round(y)+.5);c.lineTo(W,Math.round(y)+.5)}}c.stroke()}
+  for(const k in B)B[k].last(L,tmp[k]);
+  let top=0;
+  for(const ln of lanes){const h=ln.h*H,cy=top+h*(ln.k==='r'?0.5:0.6);
+    c.save();c.beginPath();c.rect(0,top,W,h);c.clip();
+    const path=(arr,color,lw,dash)=>{c.strokeStyle=color;c.lineWidth=lw;c.setLineDash(dash||[]);c.beginPath();for(let j=0;j<L;j++){const x=j/(L-1)*W,y=cy-arr[j]*pmv;j?c.lineTo(x,y):c.moveTo(x,y)}c.stroke();c.setLineDash([])};
+    if(ln.k==='r')path(tmp.r,ln.c,1.3);
+    if(ln.k==='d'){path(tmp.d,ln.c,1.3);if(cfg.showY){const dd=new Float32Array(L);for(let j=0;j<L;j++)dd[j]=tmp.y[j];c.globalAlpha=.9;path(dd,col.est,1.2);c.globalAlpha=1}}
+    if(ln.k==='e'){if(cfg.showS)path(tmp.s,col.clean,1.6,[5,4]);path(tmp.e,ln.c,1.7)}
+    c.restore();
+    c.font='600 13px '+FONT;const tw=c.measureText(ln.lab).width;c.fillStyle=col.paper;c.globalAlpha=.92;c.fillRect(6,top+6,tw+12,22);c.globalAlpha=1;
+    c.fillStyle=col.ink;c.textBaseline='middle';c.textAlign='left';c.fillText(ln.lab,12,top+17);
+    top+=h;if(top<H-1){c.strokeStyle=col.g2;c.lineWidth=2;c.beginPath();c.moveTo(0,Math.round(top));c.lineTo(W,Math.round(top));c.stroke()}}
+  c.font='13px '+FONT;c.fillStyle=col.mute;c.textAlign='right';c.textBaseline='bottom';c.fillText(win.toFixed(1)+' 秒視窗',W-8,H-6)}
+
+/* ---------- side charts ---------- */
+function drawW(){const M=af.M,w=af.w;let mx=0.1;for(let i=0;i<M;i++)mx=Math.max(mx,Math.abs(w[i]));for(const h of HP)mx=Math.max(mx,Math.abs(h));mx=Math.min(mx*1.2,50);
+  const g=chart($('cvW'),{x0:-0.7,x1:M-0.3,y0:-mx,y1:mx,xt:nice(0,M-1,$('cvW').clientWidth<520?4:8).filter(v=>Number.isInteger(v)),xl:'k'});const c=g.c,z=g.Y(0);
+  c.save();c.beginPath();c.rect(g.L,g.T,g.pw,g.ph);c.clip();
+  c.strokeStyle=col.mute;c.beginPath();c.moveTo(g.L,z);c.lineTo(g.L+g.pw,z);c.stroke();
+  const r=Math.max(2.5,Math.min(5,g.pw/M/4));
+  for(let i=0;i<M;i++){const x=g.X(i),h=i<HP.length?HP[i]:0;c.strokeStyle=col.red;c.lineWidth=2;c.beginPath();c.moveTo(x,z);c.lineTo(x,g.Y(w[i]));c.stroke();
+    c.fillStyle=col.red;c.beginPath();c.arc(x,g.Y(w[i]),r,0,7);c.fill();
+    c.strokeStyle=col.mute;c.lineWidth=1.5;c.beginPath();c.arc(x,g.Y(h),r+2.5,0,7);c.stroke()}
+  c.restore()}
+function drawWT(){const K=Math.min(WK,af.M),n=whN;const cols=[col.c1,col.c2,col.c3,col.c4,col.c5,col.c6];
+  let mn=-0.3,mx=0.7;const ser=[];
+  for(let k=0;k<K;k++){const y=new Float32Array(n);for(let j=0;j<n;j++){const v=wh[((whI-n+j+WH*2)%WH)*WK+k];y[j]=v;if(v<mn)mn=v;if(v>mx)mx=v}ser.push({y,color:cols[k],w:1.6})}
+  mn=Math.max(mn,-50);mx=Math.min(mx,50);const pad=(mx-mn)*0.08;
+  const span=n/(fs/6);const g=chart($('cvWT'),{x0:-20,x1:0,y0:mn-pad,y1:mx+pad,xl:'秒（相對現在）',series:n>1?ser.map(s=>Object.assign(s,{x:Array.from({length:n},(_,j)=>-span+span*j/(n-1))})):[]});
+  const c=g.c;c.save();c.beginPath();c.rect(g.L,g.T,g.pw,g.ph);c.clip();
+  for(let k=0;k<K;k++){const h=k<HP.length?HP[k]:0;c.strokeStyle=cols[k];c.setLineDash([4,4]);c.lineWidth=1;c.beginPath();c.moveTo(g.L,g.Y(h));c.lineTo(g.L+g.pw,g.Y(h));c.stroke()}
+  c.restore();c.setLineDash([]);
+  const leg=Array.from({length:K},(_,k)=>`<span class="lg"><i style="background:${cols[k]}"></i>w<sub>${k}</sub></span>`).join('');if($('wtLeg').dataset.k!==String(K)){$('wtLeg').innerHTML=leg;$('wtLeg').dataset.k=K}}
+function drawLC(){const n=lc.length;const xs=lc.map(p=>p[0]),a=lc.map(p=>p[1]),v=lc.map(p=>p[2]);
+  let mn=-40,mx=0;if(n){mn=Math.min(...a,...v);mx=Math.max(...a,...v)}mn=Math.floor((mn-3)/10)*10;mx=Math.ceil((mx+3)/10)*10;
+  const x1=Math.max(10,n?xs[n-1]:10),x0=Math.max(0,x1-90);
+  chart($('cvLC'),{x0,x1,y0:mn,y1:mx,xl:'秒（自權重歸零起）',series:n>1?[{x:xs,y:v,color:col.red,w:1.2},{x:xs,y:a,color:col.out,w:1.8}]:[]});
+  if(n>10){const k=Math.min(20,n);let sa=0,sv=0;for(let i=n-k;i<n;i++){sa+=10**(a[i]/10);sv+=10**(v[i]/10)}$('lcNote').textContent=`最近 2 秒：雜訊被壓低 ${(10*Math.log10(sv/sa)).toFixed(1)} dB`}else $('lcNote').textContent=''}
+function resp(h,f){let re=0,im=0;for(let k=0;k<h.length;k++){const a=-2*Math.PI*f*k/fs;re+=h[k]*Math.cos(a);im+=h[k]*Math.sin(a)}return 20*Math.log10(Math.hypot(re,im)+1e-6)}
+function drawFR(){const N=240,fx=[],wy=[],hy=[];for(let i=0;i<=N;i++){const f=i/N*fs/2;fx.push(f);wy.push(resp(af.w,f));hy.push(resp(HP,f))}
+  let mx=Math.max(6,...wy.filter(isFinite)),mn=-40;mx=Math.min(40,Math.ceil(mx/10)*10);
+  chart($('cvFR'),{x0:0,x1:fs/2,y0:mn,y1:mx,xt:[0,30,60,90,120,150,180],xl:'Hz',marks:cfg.pl?[cfg.plF,cfg.plF*3]:[],series:[{x:fx,y:hy,color:col.mute,w:1.4,dash:[5,4]},{x:fx,y:wy,color:col.out,w:2}]})}
+function fft(re,im){const n=re.length;for(let i=1,j=0;i<n;i++){let b=n>>1;for(;j&b;b>>=1)j^=b;j^=b;if(i<j){[re[i],re[j]]=[re[j],re[i]];[im[i],im[j]]=[im[j],im[i]]}}
+  for(let len=2;len<=n;len<<=1){const a=-2*Math.PI/len,wr=Math.cos(a),wi=Math.sin(a);for(let i=0;i<n;i+=len){let cr=1,ci=0;for(let j=0;j<len/2;j++){const ur=re[i+j],ui=im[i+j],k=i+j+len/2,vr=re[k]*cr-im[k]*ci,vi=re[k]*ci+im[k]*cr;re[i+j]=ur+vr;im[i+j]=ui+vi;re[k]=ur-vr;im[k]=ui-vi;const t=cr*wr-ci*wi;ci=cr*wi+ci*wr;cr=t}}}}
+const NF=1024,HANN=Float64Array.from({length:NF},(_,i)=>0.5-0.5*Math.cos(2*Math.PI*i/(NF-1)));const HU=HANN.reduce((s,v)=>s+v*v,0);
+function psd(ring){const a=ring.last(NF,new Float32Array(NF));let m=0;for(const v of a)m+=v;m/=NF;const re=new Float64Array(NF),im=new Float64Array(NF);for(let i=0;i<NF;i++)re[i]=(a[i]-m)*HANN[i];fft(re,im);
+  const out=[];for(let i=0;i<=NF/2;i++)out.push(10*Math.log10((re[i]*re[i]+im[i]*im[i])/(HU*fs)*(i&&i<NF/2?2:1)+1e-12));return out}
+function drawPSD(){const pd=psd(B.d),pe=psd(B.e),ps=psd(B.s);const fx=pd.map((_,i)=>i*fs/NF);
+  const mx=Math.ceil((Math.max(...pd,...pe)+5)/10)*10;
+  chart($('cvPSD'),{x0:0,x1:fs/2,y0:mx-80,y1:mx,xt:[0,30,60,90,120,150,180],xl:'Hz',marks:cfg.pl?[cfg.plF,cfg.plF*3]:[],series:[{x:fx,y:pd,color:col.red,w:1.2},{x:fx,y:ps,color:col.clean,w:1.4,dash:[5,4]},{x:fx,y:pe,color:col.out,w:1.6}]})}
+
+/* ---------- comparison ---------- */
+let cmp=null;
+function runCompare(){const T=20*fs,algos=['lms','nlms','rls'],res={};const c=Object.assign({},cfg);
+  for(const al of algos){const g=makeGen(777),f=new AF(al,c.M),pts=[];let a=0,v=0,n=0,dv=false,t0=0,tot=0,tn=0;
+    for(let i=0;i<T;i++){const o=g.step(c);f.step(o.r,o.d,c,false);let e=f.e;if(!isFinite(e)||Math.abs(e)>40){dv=true;e=o.d;f.w.fill(0);if(f.P)f.resetP()}
+      if(al==='rls'&&i%90===0&&!(f.trP()<5e4*f.M))f.resetP();
+      const r=(e-o.s)**2;a+=r;v+=o.v*o.v;n++;if(i>T-5*fs){tot+=r;tn+=o.v*o.v}
+      if(n===90){pts.push([i/fs,10*Math.log10(a/90+1e-9),10*Math.log10(v/90+1e-9)]);a=0;v=0;n=0}}
+    let conv=null;const fin=10*Math.log10(tot/(tn||1)+1e-12);for(let i=0;i<pts.length;i++){if(pts[i][1]-pts[i][2]<fin+3){let ok=true;for(let j=i;j<Math.min(pts.length,i+10);j++)if(pts[j][1]-pts[j][2]>fin+6)ok=false;if(ok){conv=pts[i][0];break}}}
+    res[al]={pts,dv,fin,conv}}
+  cmp={res,c};drawCmp();
+  const nm={lms:'LMS',nlms:'NLMS',rls:'RLS'},par={lms:'μ = '+fmtMu(c.muL),nlms:'μ̃ = '+fmtMu(c.muN),rls:'λ = '+c.lam.toFixed(4)};
+  $('cmpT').innerHTML='<thead><tr><th>演算法</th><th>參數</th><th>最後 5 秒雜訊抑制</th><th>到達穩態（±3 dB）</th><th>狀態</th></tr></thead><tbody>'+
+    algos.map(al=>{const r=res[al];return `<tr><td><b>${nm[al]}</b></td><td>${par[al]}</td><td>${(-r.fin).toFixed(1)} dB</td><td>${r.conv==null?'未收斂':r.conv.toFixed(1)+' 秒'}</td><td>${r.dv?'曾發散':'穩定'}</td></tr>`}).join('')+'</tbody>';
+  $('cmpNote').textContent=`M = ${c.M}，20 秒合成資料`}
+function drawCmp(){if(!cmp)return;const R=cmp.res;let mn=1e9,mx=-1e9;for(const k in R)for(const p of R[k].pts){mn=Math.min(mn,p[1],p[2]);mx=Math.max(mx,p[1],p[2])}
+  mn=Math.floor((mn-3)/10)*10;mx=Math.ceil((mx+3)/10)*10;const pv=R.lms.pts;
+  chart($('cvCmp'),{x0:0,x1:20,y0:mn,y1:mx,xl:'秒',series:[{x:pv.map(p=>p[0]),y:pv.map(p=>p[2]),color:col.mute,w:1},
+    {x:R.lms.pts.map(p=>p[0]),y:R.lms.pts.map(p=>p[1]),color:col.c3,w:1.8},{x:R.nlms.pts.map(p=>p[0]),y:R.nlms.pts.map(p=>p[1]),color:col.c2,w:1.8},{x:R.rls.pts.map(p=>p[0]),y:R.rls.pts.map(p=>p[1]),color:col.c1,w:1.8}]})}
+
+/* ---------- text panels ---------- */
+const f4=v=>(v<0?'−':'')+Math.abs(v).toFixed(4);
+const vec=a=>'['+a.map(f4).join(', ')+(af.M>6?', …':'')+']';
+const ln=(k,v)=>`<div class="ln"><span class="k">${k}</span><span class="v">${v}</span></div>`;
+function renderMath(){if(!last){$('mA').innerHTML='<p>按「單步 +1 樣本」查看運算。</p>';$('mB').innerHTML='';return}const L=last,al=af.type;
+  $('mA').innerHTML=`<h3 style="margin-top:0">① 取樣與濾波　n = ${L.n}（t = ${(L.n/fs).toFixed(3)} s）</h3>`+
+    ln('乾淨 ECG s(n)',f4(L.s)+' mV')+ln('主電極雜訊 v(n)',f4(L.v)+' mV')+ln('主輸入 d(n)',`s + v = <em>${f4(L.d)}</em>`)+
+    ln('參考 x(n)',f4(L.r))+ln('延遲線 <b>x</b>(n)',vec(L.x))+ln('權重 <b>w</b>(n)',vec(L.w0))+
+    ln('濾波輸出 y(n)',`<b>w</b>ᵀ<b>x</b> = Σ w<sub>k</sub>x(n−k) = <em>${f4(L.y)}</em>`)+
+    ln('誤差 e(n)',`d − y = ${f4(L.d)} − ${f4(L.y)} = <em>${f4(L.e)}</em>`)+
+    ln('與真值比較',`e − s = ${f4(L.e-L.s)}（殘餘雜訊）`);
+  let up='';
+  if(al==='lms')up=ln('更新式','<b>w</b> ← <b>w</b> + μ·e·<b>x</b>')+ln('μ',fmtMu(cfg.muL))+ln('μ·e',f4(L.g));
+  else if(al==='nlms')up=ln('更新式','<b>w</b> ← <b>w</b> + μ̃/(ε+‖<b>x</b>‖²)·e·<b>x</b>')+ln('‖x‖²',f4(L.nx))+ln('有效步長',`${fmtMu(cfg.muN)} / (0.001 + ${L.nx.toFixed(4)}) = ${L.me.toFixed(4)}`)+ln('步長·e',f4(L.g));
+  else up=ln('更新式','<b>k</b> = <b>P</b><b>x</b> / (λ + <b>x</b>ᵀ<b>P</b><b>x</b>)，<b>w</b> ← <b>w</b> + <b>k</b>·e')+ln('分母',`λ + xᵀPx = ${L.den.toFixed(4)}`)+ln('增益 <b>k</b>(n)',vec(L.k))+ln('P 更新','<b>P</b> ← (<b>P</b> − <b>k</b><b>x</b>ᵀ<b>P</b>) / λ');
+  const dw=L.w1.map((v,i)=>v-L.w0[i]);
+  $('mB').innerHTML=`<h3 style="margin-top:0">② 權重更新（${al.toUpperCase()}）</h3>`+up+ln('Δ<b>w</b>',vec(dw))+ln('新權重 <b>w</b>(n+1)',vec(L.w1))+
+    ln('解讀',L.e*L.x[0]>0?'e 與 x(n) 同號：濾波器輸出偏小，w₀ 往上調。':'e 與 x(n) 異號：濾波器輸出偏大，w₀ 往下調。')}
+function fmtMu(v){return v>=0.1?v.toFixed(2):v>=0.01?v.toFixed(3):v>=0.001?v.toFixed(4):v.toExponential(1)}
+function updKpi(){const sin=10*Math.log10(Ps/Math.max(Pv,1e-9)),so=10*Math.log10(Ps/Math.max(Pres,1e-9));const hasN=Pv>1e-6;
+  $('kSin').textContent=hasN?sin.toFixed(1):'∞';$('kSout').textContent=hasN?so.toFixed(1):'∞';$('kGain').textContent=hasN?((so-sin>=0?'+':'−')+Math.abs(so-sin).toFixed(1)):'–';
+  $('kT').textContent=(cnt/fs).toFixed(1)+' s';$('kN').textContent='n = '+cnt;
+  const mu=2/(af.M*Math.max(Pr,1e-6));
+  $('bound').textContent=`參考功率 Pₓ ≈ ${Pr.toFixed(3)} mV²，LMS 穩定上限約 2/(M·Pₓ) = ${fmtMu(mu)}；目前 μ 是上限的 ${(cfg.muL/mu*100).toFixed(cfg.muL/mu<0.1?1:0)}%。`;
+  const mis=cfg.muL*af.M*Pr/2,tau=1/(2*cfg.muL*Math.max(Pr,1e-6));
+  $('theo').innerHTML=ln('參考功率 Pₓ',Pr.toFixed(4)+' mV²')+ln('μ 上限 2/(M·Pₓ)',fmtMu(mu))+ln('目前 LMS μ',fmtMu(cfg.muL)+`（${(cfg.muL/mu*100).toFixed(cfg.muL/mu<0.1?1:0)}% 上限）`)+
+    ln('LMS 失調量 𝓜',`μ·M·Pₓ/2 = ${(mis*100).toFixed(1)}%`)+ln('平均時間常數',`1/(2μPₓ) ≈ ${tau<1e5?(tau/fs).toFixed(2)+' 秒':'極長'}`)+ln('RLS 記憶長度',`1/(1−λ) = ${(1/(1-cfg.lam)).toFixed(0)} 樣本 = ${(1/(1-cfg.lam)/fs).toFixed(2)} 秒`)+
+    ln('使用中',`${af.type.toUpperCase()}，M = ${af.M}`);
+  const v=a=>(a<0?'−':'')+Math.abs(a).toFixed(3);const b=B.d.i;const g=r=>r.a[(r.i-1+NB)%NB];
+  $('tD').textContent='d(n) = '+v(g(B.d));$('tY').textContent='y(n) = '+v(g(B.y));$('tE').textContent='e(n) = '+v(g(B.e));$('tX').textContent='x(n) = '+v(g(B.r));
+  $('tM').textContent=`W(z)，M = ${af.M}`;$('tA').textContent='更新：'+af.type.toUpperCase();
+  if(warnT&&performance.now()>warnT){$('warn').classList.remove('on');warnT=0}}
+function drawSide(){drawW();drawWT();drawLC();drawFR();drawPSD()}
+function drawAll(){drawStrip();drawSide();drawCmp();updKpi()}
+
+/* ---------- controls ---------- */
+const muLmap=v=>1e-4*Math.pow(1e4,v/100),muLinv=m=>Math.round(100*Math.log10(m/1e-4)/4);
+const muNmap=v=>1e-3*Math.pow(1900,v/100),muNinv=m=>Math.round(100*Math.log(m/1e-3)/Math.log(1900));
+const lamMap=v=>1-Math.pow(10,-2-3*v/100),lamInv=l=>Math.round((-Math.log10(1-l)-2)/3*100);
+function syncUI(){$('iM').value=cfg.M;$('oM').textContent=cfg.M;
+  $('iMuL').value=muLinv(cfg.muL);$('oMuL').textContent=fmtMu(cfg.muL);$('iMuN').value=muNinv(cfg.muN);$('oMuN').textContent=fmtMu(cfg.muN);
+  $('iLam').value=lamInv(cfg.lam);$('oLam').textContent=cfg.lam.toFixed(cfg.lam>0.9999?5:4);
+  for(const b of document.querySelectorAll('.seg button'))b.setAttribute('aria-pressed',String(b.dataset.a===cfg.algo));
+  for(const [c,k] of [['cPl','pl'],['cBw','bw'],['cEmg','emg'],['cMa','ma'],['cShowS','showS'],['cShowY','showY']])$(c).checked=!!cfg[k];
+  $('iPlF').value=String(cfg.plF);
+  for(const [i,k,u] of [['PlA','plA',' mV'],['BwA','bwA',' mV'],['EmgA','emgA',' mV'],['MaA','maA',' mV'],['Rn','rn',' mV'],['Leak','leak',''],['Hr','hr',' bpm']]){$('i'+i).value=cfg[k];$('o'+i).textContent=(k==='leak'?Math.round(cfg[k]*100)+'%':cfg[k].toFixed(k==='hr'?0:k==='rn'?3:2))+(k==='leak'?'':u)}
+  $('iSpeed').value=cfg.sp;$('oSpeed').textContent=SPEEDS[cfg.sp]+'× 即時'}
+function bind(id,ev,fn){$(id).addEventListener(ev,e=>{fn(e);syncUI();save();if(!playing)drawAll()})}
+bind('iM','input',e=>{cfg.M=+e.target.value;resetFilter()});
+bind('iMuL','input',e=>{cfg.muL=+muLmap(+e.target.value).toPrecision(2)});
+bind('iMuN','input',e=>{cfg.muN=+muNmap(+e.target.value).toPrecision(2)});
+bind('iLam','input',e=>{cfg.lam=+lamMap(+e.target.value).toFixed(6)});
+for(const [c,k] of [['cPl','pl'],['cBw','bw'],['cEmg','emg'],['cMa','ma'],['cShowS','showS'],['cShowY','showY']])bind(c,'change',e=>{cfg[k]=e.target.checked?1:0});
+bind('iPlF','change',e=>{cfg.plF=+e.target.value});
+for(const [i,k] of [['PlA','plA'],['BwA','bwA'],['EmgA','emgA'],['MaA','maA'],['Rn','rn'],['Leak','leak'],['Hr','hr']])bind('i'+i,'input',e=>{cfg[k]=+e.target.value});
+bind('iSpeed','input',e=>{cfg.sp=+e.target.value});
+for(const b of document.querySelectorAll('.seg button'))b.addEventListener('click',()=>{cfg.algo=b.dataset.a;resetFilter();syncUI();save();if(!playing)drawAll()});
+const setPlay=p=>{playing=p;$('bPlay').textContent=p?'暫停':'播放';};
+$('bPlay').addEventListener('click',()=>setPlay(!playing));$('bPlay2').addEventListener('click',()=>setPlay(!playing));
+const stepN=n=>{setPlay(false);for(let i=0;i<n;i++)proc(i===n-1);renderMath();drawAll()};
+$('bStep').addEventListener('click',()=>stepN(1));$('bStep2').addEventListener('click',()=>stepN(1));$('bStep10').addEventListener('click',()=>stepN(10));
+$('bResetW').addEventListener('click',()=>{resetFilter();if(!playing)drawAll()});
+$('bRestart').addEventListener('click',()=>{restart();divN=0;if(!playing)drawAll()});
+$('bCmp').addEventListener('click',runCompare);
+$('bCopy').addEventListener('click',async()=>{try{await navigator.clipboard.writeText($('code1').textContent);$('bCopy').textContent='已複製'}catch(e){$('bCopy').textContent='無法複製，請手動選取'}setTimeout(()=>$('bCopy').textContent='複製程式碼',2000)});
+const PRE={
+  pl:{pl:1,plA:0.3,bw:0,emg:0,ma:0,leak:0,rn:0.02,algo:'nlms',muN:0.02},
+  bw:{pl:0,bw:1,bwA:0.8,emg:0,ma:0,leak:0,rn:0.02,algo:'rls',lam:0.9995},
+  emg:{pl:0,bw:0,emg:1,emgA:0.15,ma:0,leak:0,rn:0.01,algo:'lms',muL:0.02},
+  ma:{pl:0,bw:0,emg:0,ma:1,maA:0.8,leak:0,rn:0.02,algo:'nlms',muN:0.05},
+  all:{pl:1,plA:0.3,bw:1,bwA:0.5,emg:1,emgA:0.1,ma:1,maA:0.6,leak:0,rn:0.02,algo:'rls',lam:0.9998},
+  leak:{pl:1,plA:0.3,bw:1,bwA:0.5,emg:1,emgA:0.1,ma:0,leak:0.3,rn:0.02,algo:'nlms',muN:0.02},
+  slow:{pl:1,plA:0.3,bw:1,bwA:0.5,emg:0,ma:0,leak:0,rn:0.02,algo:'lms',muL:0.0003},
+  div:{pl:1,plA:0.3,bw:1,bwA:0.5,emg:1,emgA:0.1,ma:0,leak:0,rn:0.02,algo:'lms',muL:0.6}};
+for(const b of document.querySelectorAll('#presets button'))b.addEventListener('click',()=>{Object.assign(cfg,PRE[b.dataset.p]);resetFilter();syncUI();save();setPlay(true)});
+
+/* ---------- loop ---------- */
+let lt=performance.now(),acc=0,fr=0;
+function loop(ts){const dt=Math.min(0.1,Math.max(0,(ts-lt)/1000));lt=ts;
+  if(playing){acc+=SPEEDS[cfg.sp]*fs*dt;let k=Math.floor(acc);acc-=k;k=Math.min(k,400);for(let i=0;i<k;i++)proc(i===k-1)}
+  drawStrip();if(fr%5===0)updKpi();if(fr%10===0)drawSide();if(playing&&fr%30===0)renderMath();fr++;requestAnimationFrame(loop)}
+syncUI();restart();
+if(mm.matches)setPlay(false);
+const ro=new ResizeObserver(()=>drawAll());for(const id of ['cvStrip','cvW','cvWT','cvLC','cvFR','cvPSD','cvCmp'])ro.observe($(id));
+renderMath();runCompare();requestAnimationFrame(loop);
+window.addEventListener('load',()=>{if(window.renderMathInElement)renderMathInElement(document.body,{delimiters:[{left:'$$',right:'$$',display:true},{left:'\\(',right:'\\)',display:false}],throwOnError:false})});
+}
+</script>
+</body>
+</html>
